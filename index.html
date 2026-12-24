@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Ne görüyorum?</title>
+<style>
+*{box-sizing:border-box;margin:0}
+html,body{height:100%}
+body{background:#12232b;color:#eef4f2;font:16px system-ui,sans-serif;display:flex;flex-direction:column;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+main{flex:1;position:relative;min-height:0}
+video,canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+footer{padding:12px 16px;display:grid;gap:10px}
+#durum{min-height:2.8em;line-height:1.4}
+.sira{display:flex;gap:10px}
+button{flex:1;padding:14px;border:0;border-radius:8px;font:600 16px system-ui,sans-serif;background:#ffc83d;color:#12232b}
+button:disabled{opacity:.5}
+#cevir{background:#2c4752;color:#eef4f2}
+label{display:flex;gap:10px;align-items:center}
+input{flex:1;accent-color:#ffc83d}
+</style>
+</head>
+<body>
+<main><video id="v" playsinline muted></video><canvas id="c"></canvas></main>
+<footer>
+  <p id="durum" aria-live="polite">Kamerayı başlatıp bir nesneye tut.</p>
+  <label>En az güven <input id="esik" type="range" min="30" max="90" value="55"><span id="yuzde">%55</span></label>
+  <div class="sira"><button id="baslat">Kamerayı başlat</button><button id="cevir" disabled>Kamerayı çevir</button></div>
+</footer>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"></script>
+<script>
+const $=id=>document.getElementById(id), v=$("v"), c=$("c"), x=c.getContext("2d");
+const EN="person,bicycle,car,motorcycle,airplane,bus,train,truck,boat,traffic light,fire hydrant,stop sign,parking meter,bench,bird,cat,dog,horse,sheep,cow,elephant,bear,zebra,giraffe,backpack,umbrella,handbag,tie,suitcase,frisbee,skis,snowboard,sports ball,kite,baseball bat,baseball glove,skateboard,surfboard,tennis racket,bottle,wine glass,cup,fork,knife,spoon,bowl,banana,apple,sandwich,orange,broccoli,carrot,hot dog,pizza,donut,cake,chair,couch,potted plant,bed,dining table,toilet,tv,laptop,mouse,remote,keyboard,cell phone,microwave,oven,toaster,sink,refrigerator,book,clock,vase,scissors,teddy bear,hair drier,toothbrush".split(",");
+const TR="insan,bisiklet,araba,motosiklet,uçak,otobüs,tren,kamyon,tekne,trafik ışığı,yangın musluğu,dur levhası,parkmetre,bank,kuş,kedi,köpek,at,koyun,inek,fil,ayı,zebra,zürafa,sırt çantası,şemsiye,el çantası,kravat,valiz,frizbi,kayak,snowboard,top,uçurtma,beyzbol sopası,beyzbol eldiveni,kaykay,sörf tahtası,tenis raketi,şişe,kadeh,bardak,çatal,bıçak,kaşık,kâse,muz,elma,sandviç,portakal,brokoli,havuç,sosisli,pizza,donut,pasta,sandalye,koltuk,saksı bitkisi,yatak,yemek masası,klozet,televizyon,dizüstü bilgisayar,fare,kumanda,klavye,cep telefonu,mikrodalga,fırın,tost makinesi,lavabo,buzdolabı,kitap,saat,vazo,makas,oyuncak ayı,saç kurutma makinesi,diş fırçası".split(",");
+let model, akis, yon="environment", calisiyor=false;
+
+$("esik").oninput=e=>$("yuzde").textContent="%"+e.target.value;
+
+async function kameraAc(){
+  if(akis) akis.getTracks().forEach(t=>t.stop());
+  akis=await navigator.mediaDevices.getUserMedia({video:{facingMode:yon},audio:false});
+  v.srcObject=akis;
+  await v.play();
+}
+
+async function tani(){
+  if(v.readyState>=2){
+    const sonuc=await model.detect(v,10,$("esik").value/100);
+    c.width=v.videoWidth; c.height=v.videoHeight;
+    const boy=Math.max(16,c.width/28);
+    x.lineWidth=boy/5; x.font=`600 ${boy}px system-ui`; x.textBaseline="top";
+    const adlar=sonuc.map(s=>{
+      const [a,b,g,y]=s.bbox, ad=TR[EN.indexOf(s.class)]||s.class;
+      const yazi=`${ad} %${Math.round(s.score*100)}`;
+      x.strokeStyle="#ffc83d"; x.strokeRect(a,b,g,y);
+      x.fillStyle="#ffc83d"; x.fillRect(a,b,x.measureText(yazi).width+8,boy+6);
+      x.fillStyle="#12232b"; x.fillText(yazi,a+4,b+3);
+      return ad;
+    });
+    $("durum").textContent=adlar.length?"Görünen: "+adlar.join(", "):"Tanıdığım bir nesne yok. Yaklaş veya ışığı artır.";
+  }
+  requestAnimationFrame(tani);
+}
+
+$("baslat").onclick=async()=>{
+  $("baslat").disabled=true;
+  try{
+    $("durum").textContent="Kamera açılıyor…";
+    await kameraAc();
+    $("durum").textContent="Model yükleniyor, ilk seferde biraz sürebilir…";
+    model=model||await cocoSsd.load();
+    $("cevir").disabled=false;
+    $("baslat").textContent="Çalışıyor";
+    if(!calisiyor){calisiyor=true; tani();}
+  }catch(h){
+    $("durum").textContent="Başlatılamadı. Sayfayı https adresinden aç, kamera iznini ve interneti kontrol et. ("+h.message+")";
+    $("baslat").disabled=false;
+  }
+};
+$("cevir").onclick=async()=>{
+  yon=yon==="environment"?"user":"environment";
+  try{await kameraAc();}catch(h){$("durum").textContent="Diğer kamera açılamadı: "+h.message;}
+};
+</script>
+</body>
+</html>
